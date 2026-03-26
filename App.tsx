@@ -1,45 +1,33 @@
-/**
- * Sample React Native App
- * https://github.com/facebook/react-native
- *
- * @format
- */
+import React from "react";
+import { NavigationContainer } from "@react-navigation/native";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import HomeScreen from "./src/screens/HomeScreen"; 
+import PermissionScreen from "./src/screens/PermissionScreen";
+import TestScreen from "./src/screens/TestScreen";
+import PreviewScreen from "./src/screens/PreviewScreen";
 
-import { NewAppScreen } from '@react-native/new-app-screen';
-import { StatusBar, StyleSheet, useColorScheme, View } from 'react-native';
-import {
-  SafeAreaProvider,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+// 2. Create the Stack
+const Stack = createNativeStackNavigator();
 
-function App() {
-  const isDarkMode = useColorScheme() === 'dark';
-
+export default function AppNavigator() {
   return (
-    <SafeAreaProvider>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <AppContent />
-    </SafeAreaProvider>
+    // NavigationContainer keeps track of the navigation state
+    <NavigationContainer>
+      
+      {/* Stack.Navigator manages the transition between screens */}
+      <Stack.Navigator 
+        initialRouteName="Home" 
+        screenOptions={{ headerShown: false }} // Hides the default top header bar
+      >
+        <Stack.Screen name="Home" component={HomeScreen} />
+        <Stack.Screen name="Permission" component={PermissionScreen} />
+        <Stack.Screen name="Test" component={TestScreen} />
+        
+        {/* <-- The new Preview screen is registered here so the app knows where to go! --> */}
+        <Stack.Screen name="Preview" component={PreviewScreen} />
+        
+      </Stack.Navigator>
+      
+    </NavigationContainer>
   );
 }
-
-function AppContent() {
-  const safeAreaInsets = useSafeAreaInsets();
-
-  return (
-    <View style={styles.container}>
-      <NewAppScreen
-        templateFileName="App.tsx"
-        safeAreaInsets={safeAreaInsets}
-      />
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-});
-
-export default App;
