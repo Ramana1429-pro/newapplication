@@ -5,10 +5,10 @@ import HomeScreen from "./src/screens/HomeScreen";
 import PermissionScreen from "./src/screens/PermissionScreen";
 import TestScreen from "./src/screens/TestScreen";
 import PreviewScreen from "./src/screens/PreviewScreen";
+import { RootStackParamList } from './src/types/navigation';
 
 // 2. Create the Stack
-const Stack = createNativeStackNavigator();
-
+const Stack = createNativeStackNavigator<RootStackParamList>();
 export default function AppNavigator() {
   return (
     // NavigationContainer keeps track of the navigation state

@@ -6,8 +6,9 @@ import HomeScreen from "../screens/HomeScreen";
 import PermissionScreen from "../screens/PermissionScreen";
 import TestScreen from "../screens/TestScreen";
 import PreviewScreen from "../screens/PreviewScreen";
+import { RootStackParamList } from '../types/navigation';
 
-const Stack = createNativeStackNavigator();
+const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export default function AppNavigator() {
   return (

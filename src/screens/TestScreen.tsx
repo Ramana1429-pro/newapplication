@@ -14,6 +14,14 @@ import { captureRef } from 'react-native-view-shot';
 import { GestureHandlerRootView, GestureDetector, Gesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { NativeModules } from 'react-native';
+import { questions } from "../data/questions";
+import { startRecording, stopRecording } from '../utils/audioRecorder';
+import { requestAudioPermission } from '../utils/permissions';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { RootStackParamList } from '../types/navigation';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'Test'>;
 
 const MAX_WARNINGS = 3;
 
@@ -25,6 +33,7 @@ export default function TestScreen() {
   const [timeLeft, setTimeLeft] = useState(60);
   const [warnings, setWarnings] = useState(0);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const { SecureScreen } = NativeModules;
 
   const proctorLogsRef = useRef<
     { ui: string; face: string; type: string; timestamp: string; reason?: string }[]
@@ -32,6 +41,49 @@ export default function TestScreen() {
   const lastStrikeTime = useRef<number>(0);
   const containerRef = useRef<View>(null);
   const cameraRef = useRef<any>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [answers, setAnswers] = useState<{ [key: number]: number }>({});
+  const currentQuestion = questions[currentIndex];
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const isRecordingRef = useRef<boolean>(false);
+
+  // audio recording permission and start
+  useEffect(() => {
+    const start = async () => {
+      const granted = await requestAudioPermission();
+
+      if (granted) {
+        const path = await startRecording();
+        if (path) {
+          isRecordingRef.current = true;
+          console.log('Recording started successfully');
+        }
+      } else {
+        console.log('Audio Permission denied');
+      }
+    };
+
+    start();
+
+    // Cleanup when user forces back button or exits unexpectedly
+    return () => {
+      if (isRecordingRef.current) {
+        console.log('Screen unmounted, forcefully stopping audio...');
+        stopRecording();
+        isRecordingRef.current = false;
+      }
+    };
+  }, []);
+
+  //screenshot restrictions
+  useEffect(() => {
+    SecureScreen?.enable(); // block screenshot
+
+    return () => {
+      SecureScreen?.disable(); // allow when leaving screen
+    };
+  }, []);
+  console.log("SecureScreen:", SecureScreen);
 
   // --- Check camera permission ---
   useEffect(() => {
@@ -48,14 +100,33 @@ export default function TestScreen() {
   // --- Camera active only when this screen is focused ---
   useFocusEffect(
     useCallback(() => {
-      setCameraActive(true);
-      return () => setCameraActive(false);
+      // Gave the microphone 500ms to initialize before turning on the camera
+      const timer = setTimeout(() => {
+        setCameraActive(true);
+      }, 500);
+
+      return () => {
+        clearTimeout(timer);
+        setCameraActive(false);
+      }
     }, [])
   );
-
   // --- Navigate to Preview with logs ---
-  const submitTest = useCallback(() => {
+  const submitTest = useCallback(async () => {
+    if (isSubmitted) return;
+
+    setIsSubmitted(true);
     setCameraActive(false);
+
+    let audioFile = null;
+
+    // Safely stop recording only once
+    if (isRecordingRef.current) {
+      isRecordingRef.current = false; // Mark it as stopped immediately
+      audioFile = await stopRecording();
+      console.log("Audio file saved at:", audioFile);
+    }
+
     navigation.reset({
       index: 0,
       routes: [
@@ -64,11 +135,12 @@ export default function TestScreen() {
           params: {
             logs: proctorLogsRef.current,
             totalWarnings: warnings,
+            audio: audioFile,
           },
         },
       ],
     });
-  }, [navigation, warnings]);
+  }, [navigation, warnings, isSubmitted]);
 
   // --- Silent screen + camera capture ---
   const captureSnapshot = async (reason?: string) => {
@@ -79,7 +151,7 @@ export default function TestScreen() {
         // UI Screenshot
         const uiUri = await captureRef(containerRef, {
           format: "jpg",
-          quality: 0.8,
+          quality: 1,
         });
 
         //  Camera Capture (REAL FIX)
@@ -90,6 +162,7 @@ export default function TestScreen() {
             const photo = await cameraRef.current.capture({
               quality: 0.8,
               base64: false,
+              shutterSound: false,
             });
 
             faceUri = photo?.uri || photo?.path;
@@ -115,6 +188,44 @@ export default function TestScreen() {
       console.log("Capture failed", e);
     }
   };
+
+  // const captureSnapshot = async (reason?: string) => {   // partially working (UI capture only, camera fails silently)
+  //   try {
+  //     // ONLY disable secure (NOT camera)
+  //     SecureScreen?.disable();
+
+  //     // wait for UI stabilization
+  //     await new Promise<void>((r) => setTimeout(r, 250));
+
+  //     let uiUri = "";
+
+  //     if (containerRef.current) {
+  //       uiUri = await captureRef(containerRef, {
+  //         format: "png",
+  //         quality: 1,
+  //       });
+  //     }
+
+  //     //capture camera silently (NO UI impact)
+  //     const faceUri = (await captureFace()) || "";
+
+  //     const timestamp = new Date().toLocaleTimeString();
+
+  //     proctorLogsRef.current.push({
+  //       ui: uiUri,
+  //       face: faceUri,
+  //       type: reason ? "STRIKE" : "SURVEILLANCE",
+  //       timestamp,
+  //       reason,
+  //     });
+
+  //     // restore secure
+  //     SecureScreen?.enable();
+
+  //   } catch (e) {
+  //     console.log("Capture failed", e);
+  //   }
+  // };
 
   // --- Cheating detector (cooldown 2s) ---
   const handleCheatingAttempt = useCallback(() => {
@@ -183,7 +294,6 @@ export default function TestScreen() {
     `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60)
       .toString()
       .padStart(2, '0')}`;
-
   const exitTest = () => setWarningMessage('exit_confirm');
 
   return (
@@ -207,20 +317,67 @@ export default function TestScreen() {
 
           {/* Exam questions */}
           <View style={styles.testArea}>
-            <Text style={styles.question}>1. What is the capital of India?</Text>
-            <Text style={styles.option}>A. Mumbai</Text>
-            <Text style={styles.option}>B. Delhi</Text>
-            <Text style={styles.option}>C. Chennai</Text>
-            <Text style={styles.option}>D. Kolkata</Text>
-
             <Text style={styles.question}>
-              2. Which planet is closest to the Sun?
+              {currentIndex + 1}. {currentQuestion.question}
             </Text>
-            <Text style={styles.option}>A. Venus</Text>
-            <Text style={styles.option}>B. Earth</Text>
-            <Text style={styles.option}>C. Mercury</Text>
-            <Text style={styles.option}>D. Mars</Text>
+
+            {currentQuestion.options.map((opt, i) => (
+              <TouchableOpacity
+                key={i}
+                onPress={() =>
+                  setAnswers((prev) => ({
+                    ...prev,
+                    [currentQuestion.id]: i,
+                  }))
+                }
+              >
+                <Text
+                  style={[
+                    styles.option,
+                    answers[currentQuestion.id] === i && {
+                      color: "#1976D2",
+                      fontWeight: "bold",
+                    },
+                  ]}
+                >
+                  {String.fromCharCode(65 + i)}. {opt}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
+
+          <View style={styles.navigationButtons}>
+
+            <TouchableOpacity
+              disabled={currentIndex === 0}
+              onPress={() => setCurrentIndex((prev) => prev - 1)}
+              style={[
+                styles.navButton,
+                currentIndex === 0 && { backgroundColor: "#ccc" },
+              ]}
+            >
+              <Text style={styles.navText}>Previous</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              disabled={currentIndex === questions.length - 1}
+              onPress={() => setCurrentIndex((prev) => prev + 1)}
+              style={[
+                styles.navButton,
+                currentIndex === questions.length - 1 && { backgroundColor: "#ccc" },
+              ]}
+            >
+              <Text style={styles.navText}>Next</Text>
+            </TouchableOpacity>
+
+          </View>
+          {/*Submit button*/}
+          <TouchableOpacity
+            style={styles.submitButton}
+            onPress={submitTest}
+          >
+            <Text style={styles.submitText}>Submit Test</Text>
+          </TouchableOpacity>
 
           {/* Exit button */}
           <TouchableOpacity style={styles.exitButton} onPress={exitTest}>
@@ -342,26 +499,67 @@ const DraggableCamera = ({ cameraRef }: { cameraRef: React.RefObject<any> }) => 
 // Styles
 // ─────────────────────────────────────────────
 const styles = StyleSheet.create({
-  outerContainer: { flex: 1, backgroundColor: '#F2F4F8' },
-  container: { flex: 1, paddingHorizontal: 20, paddingTop: 20 },
+  // FULL WHITE BACKGROUND (FIXES DIM UI)
+  outerContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF', // changed
+  },
+
+  container: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    backgroundColor: '#FFFFFF', // 🔥 IMPORTANT
+  },
+
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 25,
   },
-  title: { fontSize: 24, fontWeight: '700', color: '#111' },
-  timerText: { fontSize: 20, fontWeight: 'bold', color: '#D32F2F' },
-  warningText: { fontSize: 13, fontWeight: 'bold', color: '#FF9800', marginTop: 4 },
-  testArea: { flex: 1 },
+
+  // DARKER TEXT (NO FADE)
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#000000', // changed
+  },
+
+  timerText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#D32F2F',
+  },
+
+  warningText: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#FF9800',
+    marginTop: 4,
+  },
+
+  testArea: {
+    flex: 1,
+    backgroundColor: '#FFFFFF', // ensure clean capture
+  },
+
+  // PURE BLACK TEXT
   question: {
     fontSize: 18,
     fontWeight: '600',
     marginBottom: 8,
-    color: '#222',
+    color: '#000000', // changed
     marginTop: 20,
   },
-  option: { fontSize: 16, marginVertical: 5, color: '#444', paddingLeft: 10 },
+
+  option: {
+    fontSize: 16,
+    marginVertical: 5,
+    color: '#000000', // changed
+    paddingLeft: 10,
+  },
+
   exitButton: {
     position: 'absolute',
     bottom: 30,
@@ -372,7 +570,13 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
   },
-  exitText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+
+  exitText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
   cameraContainer: {
     position: 'absolute',
     width: 160,
@@ -382,14 +586,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
     elevation: 10,
   },
-  camera: { width: '100%', height: '100%' },
+
+  camera: {
+    width: '100%',
+    height: '100%',
+  },
+
+  // WARNING OVERLAY (UNCHANGED - already good)
   warningOverlay: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(0,0,0,0.7)', // softer dim
+    backgroundColor: 'rgba(0,0,0,0.7)',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1000,
@@ -401,7 +611,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 25,
     elevation: 10,
-    alignItems: 'center', // center content
+    alignItems: 'center',
   },
 
   warningIcon: {
@@ -434,7 +644,7 @@ const styles = StyleSheet.create({
   },
 
   warningButton: {
-    width: '100%', // full width button
+    width: '100%',
     backgroundColor: '#1976D2',
     paddingVertical: 14,
     borderRadius: 12,
@@ -445,5 +655,45 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+
+  navigationButtons: { // nexta and previous buttons container
+    position: "absolute",
+    bottom: 90,
+    left: 20,
+    right: 20,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+
+  navButton: {
+    flex: 1,
+    backgroundColor: "#1976D2",
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    marginHorizontal: 5,
+  },
+
+  navText: {
+    color: "#fff",
+    fontWeight: "bold",
+  },
+
+  submitButton: {                //submit button style
+    position: 'absolute',
+    bottom: 90, // above exit button
+    left: 20,
+    right: 20,
+    backgroundColor: '#28A745',
+    paddingVertical: 15,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+
+  submitText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
